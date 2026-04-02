@@ -1,88 +1,81 @@
 from __future__ import annotations
 
-import re
-import subprocess
-from dataclasses import dataclass
-from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Protocol, TypedDict
+import csv
+import importlib.util
+from pathlib import Path
+from typing import Any, Dict, List, Optional, TypedDict, cast
 
 
-# 与 TypeScript 版本保持一致的错误类型枚举。
-# 这些字符串值会被上层用于分类处理（例如 NotFound、Validation）。
-class DyadErrorKind(str, Enum):
-    Validation = "validation"
-    NotFound = "not_found"
-    Auth = "auth"
-    Precondition = "precondition"
-    Conflict = "conflict"
-    UserCancelled = "user_cancelled"
-    RateLimited = "rate_limited"
-    External = "external"
-    Internal = "internal"
-    Unknown = "unknown"
+# ============================================================================
+# 对应 TS 文件：
+# src/pro/main/ipc/handlers/local_agent/tools/add_dependency.ts
+# 作用：
+# - 定义 add_dependency 工具
+# - 查询 message（本改写由 DB 改为 CSV）
+# - 调用 executeAddDependency 执行依赖安装
+# ============================================================================
 
 
-# 自定义异常：除了错误消息，还携带 kind，便于调用方精确判断错误类别。
-class DyadError(Exception):
-    def __init__(self, message: str, kind: DyadErrorKind) -> None:
-        super().__init__(message)
-        self.kind = kind
-
-
-# XML 属性值转义函数。
-# 对齐 TS 中的 escapeXmlAttr：处理 &, ", <, >，避免拼接 XML 时破坏结构。
-def escape_xml_attr(value: Optional[str]) -> str:
-    if value is None:
-        return ""
-    return (
-        str(value)
-        .replace("&", "&amp;")
-        .replace('"', "&quot;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
+# 对应 TS 第3行：
+# import { ToolDefinition, AgentContext, escapeXmlAttr } from "./types";
+# 说明：严格按你的要求从同目录 types.py 导入。
+try:
+    from .types import ToolDefinition, AgentContext, escapeXmlAttr  # type: ignore
+except Exception:
+    _types_path = Path(__file__).with_name("types.py")
+    _types_spec = importlib.util.spec_from_file_location(
+        "local_agent_tools1_types_for_add_dependency",
+        str(_types_path),
     )
+    if _types_spec is None or _types_spec.loader is None:
+        raise ImportError(f"Failed to load types.py from: {_types_path}")
+    _types_module = importlib.util.module_from_spec(_types_spec)
+    _types_spec.loader.exec_module(_types_module)
+    ToolDefinition = _types_module.ToolDefinition  # type: ignore
+    AgentContext = _types_module.AgentContext  # type: ignore
+    escapeXmlAttr = _types_module.escapeXmlAttr  # type: ignore
 
 
-# 工具入参结构：必须包含 packages（字符串数组）。
-class AddDependencyArgs(TypedDict):
-    packages: List[str]
+# 对应 TS 第6行：
+# import { executeAddDependency } from "@/ipc/processors/executeAddDependency";
+# 说明：按你的要求从 tools1/executeAddDependency.py 导入。
+try:
+    from .executeAddDependency import executeAddDependency  # type: ignore
+except Exception:
+    _execute_path = Path(__file__).with_name("executeAddDependency.py")
+    _execute_spec = importlib.util.spec_from_file_location(
+        "local_agent_tools1_execute_add_dependency",
+        str(_execute_path),
+    )
+    if _execute_spec is None or _execute_spec.loader is None:
+        raise ImportError(f"Failed to load executeAddDependency.py from: {_execute_path}")
+    _execute_module = importlib.util.module_from_spec(_execute_spec)
+    _execute_spec.loader.exec_module(_execute_module)
+    executeAddDependency = _execute_module.executeAddDependency  # type: ignore
 
 
-# 这里仅保留当前工具真正需要访问的 message 字段。
-class Message(TypedDict):
-    id: int
-    content: str
+# 对应 TS 第7行：
+# import { DyadError, DyadErrorKind } from "@/errors/dyad_error";
+# 说明：按你的要求从 tools1/dyad_error.py 导入。
+try:
+    from .dyad_error import DyadError, DyadErrorKind  # type: ignore
+except Exception:
+    _error_path = Path(__file__).with_name("dyad_error.py")
+    _error_spec = importlib.util.spec_from_file_location(
+        "local_agent_tools1_dyad_error_for_add_dependency",
+        str(_error_path),
+    )
+    if _error_spec is None or _error_spec.loader is None:
+        raise ImportError(f"Failed to load dyad_error.py from: {_error_path}")
+    _error_module = importlib.util.module_from_spec(_error_spec)
+    _error_spec.loader.exec_module(_error_module)
+    DyadError = _error_module.DyadError  # type: ignore
+    DyadErrorKind = _error_module.DyadErrorKind  # type: ignore
 
 
-# 执行工具时需要的上下文（与 TS 字段名保持一致）。
-class AgentContext(Protocol):
-    messageId: Optional[int]
-    appPath: str
-
-
-# 消息仓库抽象接口：屏蔽具体 ORM/数据库实现差异。
-class MessageRepository(Protocol):
-    def find_first_by_id(self, message_id: int) -> Optional[Message]:
-        ...
-
-    def update_content_by_id(self, message_id: int, content: str) -> None:
-        ...
-
-
-# 工具定义结构，字段名与 TS 的 ToolDefinition 对齐，便于一致性迁移。
-class ToolDefinition(TypedDict):
-    name: str
-    description: str
-    inputSchema: Dict[str, Any]
-    defaultConsent: str
-    modifiesState: bool
-    getConsentPreview: Callable[[AddDependencyArgs], str]
-    buildXml: Callable[[Dict[str, Any], bool], Optional[str]]
-    execute: Callable[[AddDependencyArgs, AgentContext], str]
-
-
-# 输入 schema（等价表达 TS 的 zod schema）：
-# packages 必填，且每个元素都必须是字符串。
+# 对应 TS 第9-11行：
+# const addDependencySchema = z.object({ packages: z.array(z.string()) ... })
+# 作用：用 JSON Schema 形式表达同等输入约束（packages 为字符串数组）。
 add_dependency_schema: Dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -96,164 +89,115 @@ add_dependency_schema: Dict[str, Any] = {
 }
 
 
-# 运行时参数校验函数（等价于 zod 的约束效果）。
-# 校验失败时抛出 Validation 类型错误，保持错误语义一致。
-def validate_add_dependency_args(args: Dict[str, Any]) -> AddDependencyArgs:
-    packages = args.get("packages")
-    if not isinstance(packages, list) or not all(
-        isinstance(package, str) for package in packages
-    ):
-        raise DyadError(
-            "`packages` must be an array of strings",
-            DyadErrorKind.Validation,
-        )
-    return {"packages": packages}
+# 对应 TS 的 z.infer<typeof addDependencySchema> 形状。
+class AddDependencyArgs(TypedDict):
+    packages: List[str]
 
 
-# 生成权限确认提示文案：例如 "Install react, axios"。
+# 对应 TS 的 Message（这里保留本文件实际使用字段）。
+class Message(TypedDict):
+    id: int
+    content: str
+
+
+# 对应“数据库 messages 表查询”逻辑的 CSV 位置。
+# 说明：与 executeAddDependency.py 默认路径保持一致，统一使用同目录 messages.csv。
+def _messages_csv_path() -> Path:
+    return Path(__file__).with_name("messages.csv")
+
+
+# 对应 TS 第30-34行中 findFirst(where: eq(messages.id, ctx.messageId)) 的功能。
+# 改写为：从 CSV 第1列按唯一编号查找记录，并将第3列作为 content 返回。
+def _find_message_by_id_in_csv(message_id: int, csv_path: Path) -> Optional[Message]:
+    if not csv_path.exists():
+        return None
+
+    with csv_path.open("r", newline="", encoding="utf-8") as csv_file:
+        reader = csv.reader(csv_file)
+        for row in reader:
+            if not row:
+                continue
+            if row[0] != str(message_id):
+                continue
+            content = row[2] if len(row) >= 3 else ""
+            return {"id": message_id, "content": content}
+
+    return None
+
+
+# 对应 TS 第22行：
+# getConsentPreview: (args) => `Install ${args.packages.join(", ")}`
 def _get_consent_preview(args: AddDependencyArgs) -> str:
     return f"Install {', '.join(args['packages'])}"
 
 
-# 构建 dyad XML 标签。
-# 参数不足时返回 None，表示当前还不能生成有效标签。
-# _is_complete 仅用于兼容 TS 签名，本函数里不依赖它。
+# 对应 TS 第24-27行 buildXml 逻辑。
+# 作用：把工具参数序列化为 dyad-add-dependency 标签，供消息流记录和回放使用。
 def _build_xml(args: Dict[str, Any], _is_complete: bool) -> Optional[str]:
     packages = args.get("packages")
-    if not isinstance(packages, list) or len(packages) == 0:
+    if not packages or len(packages) == 0:
         return None
-
-    package_str = " ".join(str(package) for package in packages)
+    package_str = " ".join(str(package_name) for package_name in packages)
     return (
-        f'<dyad-add-dependency packages="{escape_xml_attr(package_str)}">'
-        "</dyad-add-dependency>"
+        f'<dyad-add-dependency packages="{escapeXmlAttr(package_str)}">'
+        f"</dyad-add-dependency>"
     )
 
 
-def execute_add_dependency(
-    *,
-    packages: List[str],
-    message: Message,
-    appPath: str,
-    message_repository: MessageRepository,
-) -> None:
-    # 将包名数组拼成命令参数字符串，格式与 TS 完全一致。
-    package_str = " ".join(packages)
+# 对应 TS 第29-50行 execute 主流程（保持 async 语义）：
+# 1) 根据 ctx.messageId 查询 message（这里改成 CSV）
+# 2) 查询不到则抛 DyadError(NotFound)
+# 3) 调用 executeAddDependency 执行安装并写回内容
+# 4) 返回成功文案
+async def _execute(args: AddDependencyArgs, ctx: AgentContext) -> str:
+    csv_path = _messages_csv_path()
 
-    # 安装策略与 TS 保持一致：
-    # 先尝试 pnpm add，失败后回退到 npm install --legacy-peer-deps。
-    command = (
-        f"(pnpm add {package_str}) || "
-        f"(npm install --legacy-peer-deps {package_str})"
-    )
-
-    # 在目标项目目录执行命令，并捕获 stdout/stderr。
-    process = subprocess.run(
-        command,
-        cwd=appPath,
-        shell=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
-    # 容错解码，避免非 UTF-8 输出导致异常。
-    stdout = process.stdout
-    stderr = process.stderr
-
-    # 任一安装链路最终失败时抛出异常（与 TS exec Promise reject 语义一致）。
-    if process.returncode != 0:
-        raise RuntimeError(stderr or stdout or "Dependency installation failed")
-
-    # 按 TS 逻辑拼接安装日志：stdout + 可选 stderr。
-    install_results = stdout + (f"\n{stderr}" if stderr else "")
-
-    # 用正则定位对应 packages 的 dyad 标签，把标签体替换为安装输出。
-    package_attr = " ".join(packages)
-    pattern = re.compile(
-        r'<dyad-add-dependency packages="'
-        + re.escape(package_attr)
-        + r'">[^<]*</dyad-add-dependency>'
-    )
-    updated_content = pattern.sub(
-        f'<dyad-add-dependency packages="{package_attr}">'
-        f"{install_results}</dyad-add-dependency>",
-        message["content"],
-    )
-
-    # 将替换后的消息内容写回数据库。
-    message_repository.update_content_by_id(message["id"], updated_content)
-
-
-# 运行时依赖容器：
-# - message_repository：消息读写实现
-# - execute_add_dependency_fn：依赖安装实现（默认使用本文件函数，可注入 mock）
-@dataclass
-class AddDependencyRuntime:
-    message_repository: MessageRepository
-    execute_add_dependency_fn: Callable[..., None] = execute_add_dependency
-
-
-# 全局运行时对象，执行前需要先配置。
-_runtime: Optional[AddDependencyRuntime] = None
-
-
-# 注入运行时依赖（通常由宿主系统在启动阶段调用）。
-def configure_add_dependency_runtime(runtime: AddDependencyRuntime) -> None:
-    global _runtime
-    _runtime = runtime
-
-
-# 工具真正的执行入口：
-# 1) 检查 runtime 是否已配置
-# 2) 根据 ctx.messageId 查找消息
-# 3) 未找到则抛 NotFound
-# 4) 调用安装流程
-# 5) 返回成功文案
-def _execute(args: AddDependencyArgs, ctx: AgentContext) -> str:
-    if _runtime is None:
-        raise RuntimeError(
-            "Add dependency runtime is not configured. "
-            "Call configure_add_dependency_runtime(...) first."
-        )
-
-    # 与 TS 逻辑对齐：messageId 存在才查库，否则 message 视为 None。
+    # 对齐 TS：ctx.messageId 存在时才查询，否则 message = undefined（此处用 None）。
     message = (
-        _runtime.message_repository.find_first_by_id(ctx.messageId)
-        if getattr(ctx, "messageId", None) is not None
+        _find_message_by_id_in_csv(cast(int, ctx.messageId), csv_path)
+        if getattr(ctx, "messageId", None)
         else None
     )
+
+    # 对应 TS 第36-41行 NotFound 分支。
     if not message:
         raise DyadError(
             "Message not found for adding dependencies",
             DyadErrorKind.NotFound,
         )
 
-    _runtime.execute_add_dependency_fn(
+    # 对应 TS 第43-47行：
+    # await executeAddDependency({ packages, message, appPath: ctx.appPath })
+    # 说明：executeAddDependency.py 是同步实现，这里直接调用以保持功能一致。
+    executeAddDependency(
         packages=args["packages"],
         message=message,
         appPath=ctx.appPath,
-        message_repository=_runtime.message_repository,
+        csv_path=str(csv_path),
     )
 
-    # 成功返回格式与 TS 完全一致。
+    # 对应 TS 第49行返回值。
     return f"Successfully installed {', '.join(args['packages'])}"
 
 
-# 工具定义对象：字段名、默认行为与 TS 的 addDependencyTool 对齐。
-add_dependency_tool: ToolDefinition = {
-    "name": "add_dependency",
-    "description": "Install npm packages",
-    "inputSchema": add_dependency_schema,
-    "defaultConsent": "ask",
-    "modifiesState": True,
-    "getConsentPreview": _get_consent_preview,
-    "buildXml": _build_xml,
-    "execute": _execute,
-}
+# 对应 TS 第13-51行：export const addDependencyTool = { ... }
+# 字段名称、默认值和行为保持一致。
+add_dependency_tool: ToolDefinition[AddDependencyArgs] = cast(
+    Any,
+    {
+        "name": "add_dependency",
+        "description": "Install npm packages",
+        "inputSchema": add_dependency_schema,
+        "defaultConsent": "ask",
+        "modifiesState": True,
+        "getConsentPreview": _get_consent_preview,
+        "buildXml": _build_xml,
+        "execute": _execute,
+    },
+)
 
-# 与 TS 导出名兼容的别名，便于外部按原名称引用。
+
+# TS 命名风格兼容导出，便于按原名称引用。
 addDependencySchema = add_dependency_schema
-executeAddDependency = execute_add_dependency
 addDependencyTool = add_dependency_tool
+

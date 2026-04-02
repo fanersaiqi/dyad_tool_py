@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import inspect
 from typing import Any, Dict, NotRequired, TypedDict, cast
 
 
@@ -10,6 +8,7 @@ from typing import Any, Dict, NotRequired, TypedDict, cast
 try:
     from .types import ToolDefinition, AgentContext, escapeXmlAttr  # type: ignore
 except Exception:
+    # from types import ToolDefinition, AgentContext, escapeXmlAttr
     import importlib.util
     import pathlib
 
@@ -102,8 +101,8 @@ def _build_xml(args: Dict[str, Any], _is_complete: bool) -> str | None:
 
 
 # 对应 TS：execute: async (args, ctx) => { ... }
-# 这里保持 async 形态，确保与 TS 的调用方式一致。
-async def _execute(args: CopyFileArgs, ctx: AgentContext) -> str:
+# 这里按要求改为同步实现（不使用 async/await）。
+def _execute(args: CopyFileArgs, ctx: AgentContext) -> str:
     result = executeCopyFile(
         {
             "from": args["from"],
@@ -115,10 +114,6 @@ async def _execute(args: CopyFileArgs, ctx: AgentContext) -> str:
             # "isSharedModulesChanged": ctx.isSharedModulesChanged,
         }
     )
-
-    # 对齐 TS 的 await 语义：若底层返回 awaitable，则等待；否则直接使用返回值。
-    if inspect.isawaitable(result):
-        result = await result
 
     result_dict = cast(Dict[str, Any], result)
 
